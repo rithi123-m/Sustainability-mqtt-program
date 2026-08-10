@@ -1,0 +1,159 @@
+// Sketch.info 
+
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <Wire.h>
+#include <Adafruit_BMP085.h>
+
+// Wokwi Virtual WiFi Credentials
+const char* ssid = "Wokwi-GUEST";
+const char* password = "";
+
+// MQTT Broker Details
+const char* mqtt_server = "broker.hivemq.com";
+const char* topic_bmp_temp = "pandi/sensors/bmp_temp";
+const char* topic_ntc_temp = "pandi/sensors/ntc_temp";
+const char* topic_gas      = "pandi/sensors/gas_analog";
+
+// Pin Definitions for ESP32
+#define PIN_NTC 34
+#define PIN_MQ2 35
+
+Adafruit_BMP085 bmp;
+WiFiClient espClient;
+PubSubClient client(espClient);
+
+void setup_wifi() {
+  delay(10);
+  Serial.println("\n--- WiFi Setup ---");
+  Serial.print("Connecting to ");
+  Serial.println(ssid);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println("\nWiFi connected");
+  Serial.print("IP address: ");
+  Serial.println(WiFi.localIP());
+}
+
+void reconnect() {
+  while (!client.connected()) {
+    Serial.print("Attempting MQTT connection...");
+    // Generate unique ID to avoid collisions
+    String clientId = "ESP32Client-" + String(random(0xffff), HEX);
+    
+    if (client.connect(clientId.c_str())) {
+      Serial.println("connected");
+    } else {
+      Serial.print("failed, rc=");
+      Serial.print(client.state());
+      Serial.println(" retrying in 5 seconds");
+      delay(5000);
+    }
+  }
+}
+
+float readNTC() {
+  const float BETA = 3950; // Matching Wokwi default NTC
+  int analogValue = analogRead(PIN_NTC);
+  if (analogValue == 0) return 0;
+  float celsius = 1 / (log(1 / (4095.0 / analogValue - 1)) / BETA + 1.0 / 298.15) - 273.15;
+  return celsius;
+}
+
+void setup() {
+  Serial.begin(115200);
+  analogReadResolution(12); // ESP32 standard
+  
+  // Initialize I2C and BMP180
+  if (!bmp.begin()) {
+    Serial.println("CRITICAL: BMP180 not found! Check SDA(21)/SCL(22)");
+  }
+
+  setup_wifi();
+  client.setServer(mqtt_server, 1883);
+}
+
+void loop() {
+  if (!client.connected()) {
+    reconnect();
+  }
+  client.loop();
+
+  // Read Sensors
+  float tempBMP = bmp.readTemperature();
+  float tempNTC = readNTC();
+  int gasRaw = analogRead(PIN_MQ2);
+
+  // Convert to Strings
+  char strBMP[10], strNTC[10], strGas[10];
+  dtostrf(tempBMP, 1, 2, strBMP);
+  dtostrf(tempNTC, 1, 2, strNTC);
+  sprintf(strGas, "%d", gasRaw);
+
+  // Publish Data
+  client.publish(topic_bmp_temp, strBMP);
+  client.publish(topic_ntc_temp, strNTC);
+  client.publish(topic_gas, strGas);
+
+  // Serial Monitor Output
+  Serial.print("BMP180: "); Serial.print(strBMP); Serial.print("bar");
+  Serial.print("NTC: "); Serial.print(strNTC); Serial.print("°C | ");
+  Serial.print("Gas: "); Serial.println(strGas);Serial.print("mol");
+
+  delay(5000); // 5-second interval
+}
+
+
+//Diagram.json code
+
+{
+  "version": 1,
+  "author": "Pandi Perumal",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "board-bmp180", "id": "bmp1", "top": -23.36, "left": -200, "attrs": {} },
+    { "type": "wokwi-gas-sensor", "id": "gas1", "top": 79.5, "left": -200, "attrs": {} },
+    {
+      "type": "wokwi-ntc-temperature-sensor",
+      "id": "ntc1",
+      "top": -151,
+      "left": -230,
+      "attrs": {}
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "bmp1:VCC", "esp:5V", "red", [ "h0" ] ],
+    [ "bmp1:GND", "esp:GND.1", "black", [ "h0" ] ],
+    [ "bmp1:SCL", "esp:22", "green", [ "h0" ] ],
+    [ "bmp1:SDA", "esp:21", "green", [ "h0" ] ],
+    [ "ntc1:VCC", "esp:5V", "red", [ "h0" ] ],
+    [ "ntc1:OUT", "esp:34", "green", [ "h0" ] ],
+    [ "ntc1:GND", "esp:GND.2", "black", [ "h0" ] ],
+    [ "bmp1:3.3V", "esp:3V3", "green", [ "h0" ] ],
+    [ "gas1:VCC", "esp:5V", "red", [ "h0" ] ],
+    [ "gas1:AOUT", "esp:35", "green", [ "h0" ] ],
+    [ "gas1:GND", "esp:GND.1", "black", [ "h0" ] ]
+  ],
+  "dependencies": {}
+}
+
+//Libraries
+
+# Wokwi Library List
+# See https://docs.wokwi.com/guides/libraries
+
+PubSubClient
+Adafruit BMP085 Library
+
+
+
